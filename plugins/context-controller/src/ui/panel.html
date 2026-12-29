@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Context Controller</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#f8f9fb, #17181c);
+      --card: light-dark(#ffffff, #202227);
+      --text: light-dark(#1a1b1f, #f0f1f4);
+      --muted: light-dark(#646873, #9ca0ab);
+      --border: light-dark(#e2e4ea, #343740);
+      --accent: light-dark(#18191d, #f0f1f4);
+      --accent-text: light-dark(#ffffff, #18191d);
+      --pill-bg: light-dark(#f1f3f6, #282b32);
+      --ok: light-dark(#0e7a48, #3ecf8e);
+      --warn: light-dark(#9a5b00, #f5b942);
+    }
+    :root[data-theme="light"] { color-scheme: light; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .panel {
+      max-width: 420px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: var(--muted);
+    }
+    .section-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin: 0 0 8px;
+    }
+    select, input[type="text"] {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 8px 0 14px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .meta-row strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+    .preset-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .preset-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .preset-btn:hover:not(:disabled) {
+      border-color: var(--text);
+    }
+    .preset-btn.selected {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: var(--accent);
+    }
+    .preset-btn.selected .sub {
+      color: light-dark(#d4d6dc, #464952);
+    }
+    .preset-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .preset-btn .title {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .preset-btn .sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .scope-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--pill-bg);
+      margin-bottom: 10px;
+    }
+    .scope-btn {
+      border: none;
+      border-radius: 6px;
+      padding: 6px 4px;
+      font-size: 12px;
+      cursor: pointer;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .scope-btn.active {
+      background: var(--card);
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    details {
+      margin: 10px 0 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .field {
+      margin-top: 8px;
+    }
+    .field label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .btn {
+      flex: 1 1 auto;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn.primary {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: var(--accent);
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .status {
+      margin-top: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--pill-bg);
+      font-size: 12px;
+      color: var(--text);
+      word-break: break-word;
+    }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--warn); }
+    .footer {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <div class="header">
+      <h1>Context Controller</h1>
+      <span id="model-badge" class="badge">加载中…</span>
+    </div>
+
+    <p class="section-label">目标对话</p>
+    <select id="thread-select" disabled>
+      <option value="">正在读取对话…</option>
+    </select>
+    <div class="meta-row">
+      <span>当前生效：<strong id="effective-val">—</strong></span>
+      <span>最近验证：<strong id="verified-val">—</strong></span>
+    </div>
+
+    <p class="section-label">当前对话上下文配置</p>
+    <div id="preset-grid" class="preset-grid"></div>
+
+    <p class="section-label">作用域</p>
+    <div class="scope-bar">
+      <button type="button" class="scope-btn active" data-scope="thread">当前对话</button>
+      <button type="button" class="scope-btn" data-scope="project">当前项目</button>
+      <button type="button" class="scope-btn" data-scope="global">全局默认</button>
+    </div>
+
+    <details>
+      <summary>高级选项（自定义长度 / 自动压缩阈值）</summary>
+      <div class="field">
+        <label for="custom-window">自定义上下文长度（例如 320K、600K 或 400000）</label>
+        <input id="custom-window" type="text" placeholder="留空则使用上方选中档位">
+      </div>
+      <div class="field">
+        <label for="compact-limit">自动压缩阈值（model_auto_compact_token_limit）</label>
+        <input id="compact-limit" type="text" placeholder="留空为模型默认（约 95%）">
+      </div>
+      <div class="field">
+        <label for="compact-scope">压缩计算范围（model_auto_compact_token_limit_scope）</label>
+        <select id="compact-scope">
+          <option value="">默认</option>
+          <option value="total">total（全部活跃上下文）</option>
+          <option value="body_after_prefix">body_after_prefix（前缀后增量）</option>
+        </select>
+      </div>
+    </details>
+
+    <div class="actions">
+      <button id="apply-btn" class="btn primary" type="button" disabled>应用配置</button>
+      <button id="verify-btn" class="btn" type="button" disabled>验证后端生效</button>
+    </div>
+    <div class="actions">
+      <button id="copy-btn" class="btn" type="button" disabled>复制续聊命令</button>
+      <button id="undo-btn" class="btn" type="button" hidden>撤销</button>
+      <button id="refresh-btn" class="btn" type="button" disabled>刷新</button>
+    </div>
+
+    <div id="status" class="status" role="status">正在连接 Codex 宿主…</div>
+
+    <div class="footer">
+      <div>仅针对当前对话 · 保留聊天历史</div>
+      <div>可用档位以模型实际支持范围为准。</div>
+    </div>
+  </main>
+
+  <script type="module">
+    const modelBadge = document.getElementById('model-badge');
+    const threadSelect = document.getElementById('thread-select');
+    const effectiveVal = document.getElementById('effective-val');
+    const verifiedVal = document.getElementById('verified-val');
+    const presetGrid = document.getElementById('preset-grid');
+    const customWindow = document.getElementById('custom-window');
+    const compactLimit = document.getElementById('compact-limit');
+    const compactScope = document.getElementById('compact-scope');
+    const applyBtn = document.getElementById('apply-btn');
+    const verifyBtn = document.getElementById('verify-btn');
+    const copyBtn = document.getElementById('copy-btn');
+    const undoBtn = document.getElementById('undo-btn');
+    const refreshBtn = document.getElementById('refresh-btn');
+    const statusEl = document.getElementById('status');
+    const scopeBtns = [...document.querySelectorAll('.scope-btn')];
+
+    let state = null;
+    let selectedScope = 'thread';
+    let selectedTokens = undefined;
+    let connected = false;
+    let busy = false;
+    let nextId = 0;
+    const pending = new Map();
+
+    function send(message) {
+      window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+    }
+
+    function request(method, params) {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error('请求超时'));
+        }, 65000);
+        pending.set(id, { resolve, reject, timeout: timer });
+        send({ id, method, params });
+      });
+    }
+
+    function applyTheme(ctx) {
+      if (ctx?.theme === 'light' || ctx?.theme === 'dark') {
+        document.documentElement.dataset.theme = ctx.theme;
+      }
+    }
+
+    function setStatus(text, kind = '') {
+      statusEl.textContent = text;
+      statusEl.className = kind ? `status ${kind}` : 'status';
+    }
+
+    function updateButtons() {
+      const hasThread = Boolean(state?.activeThread?.id);
+      applyBtn.disabled = busy || !connected || !state || (selectedScope === 'thread' && !hasThread) || (selectedScope === 'project' && !state?.scopes?.project);
+      verifyBtn.disabled = busy || !connected || !hasThread;
+      copyBtn.disabled = !state?.activeThread?.resumeCommand;
+      refreshBtn.disabled = busy || !connected;
+      threadSelect.disabled = busy || !connected || !state?.threads?.length;
+      undoBtn.hidden = !state?.canUndo;
+      undoBtn.disabled = busy || !connected;
+    }
+
+    function renderPresets() {
+      presetGrid.replaceChildren();
+      for (const p of state?.presets || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'preset-btn' + (selectedTokens === p.tokens ? ' selected' : '');
+        btn.disabled = !p.supported;
+        const title = document.createElement('span');
+        title.className = 'title';
+        title.textContent = p.label;
+        const sub = document.createElement('span');
+        sub.className = 'sub';
+        sub.textContent = p.supported ? `可用约 ${p.usableLabel}` : '超出模型上限';
+        btn.append(title, sub);
+        btn.addEventListener('click', () => {
+          selectedTokens = p.tokens;
+          customWindow.value = '';
+          renderPresets();
+        });
+        presetGrid.append(btn);
+      }
+    }
+
+    function render(result, fallback = '读取状态失败，请点击刷新重试。') {
+      const data = result?.structuredContent;
+      if (result?.isError || !data || data.error) {
+        setStatus(data?.error || fallback, 'err');
+        updateButtons();
+        return;
+      }
+      state = data;
+      modelBadge.textContent = state.model?.displayName || state.model?.slug || '默认模型';
+      effectiveVal.textContent = state.effective?.windowLabel || '模型默认';
+      const verified = state.scopes?.thread?.lastVerifiedWindow ?? state.activeThread?.telemetry?.lastContextWindow ?? null;
+      verifiedVal.textContent = verified ? `${Math.round(verified / 100) / 10}K` : '未验证';
+
+      threadSelect.replaceChildren();
+      const threads = state.threads || [];
+      if (threads.length === 0) {
+        threadSelect.add(new Option('暂无本地对话记录', ''));
+      } else {
+        for (const t of threads) {
+          const opt = new Option(`${t.title} (${t.id.slice(0, 6)})`, t.id);
+          if (t.id === state.activeThread?.id) opt.selected = true;
+          threadSelect.add(opt);
+        }
+      }
+
+      if (selectedTokens === undefined) {
+        selectedTokens = state.scopes?.[selectedScope]?.window ?? null;
+      }
+      renderPresets();
+      if (state.message) setStatus(state.message, 'ok');
+      updateButtons();
+    }
+
+    async function callTool(name, args, progressText) {
+      busy = true;
+      setStatus(progressText);
+      updateButtons();
+      try {
+        const res = await request('tools/call', { name, arguments: args });
+        render(res);
+      } catch (err) {
+        setStatus(err?.message || '调用失败', 'err');
+      } finally {
+        busy = false;
+        updateButtons();
+      }
+    }
+
+    for (const btn of scopeBtns) {
+      btn.addEventListener('click', () => {
+        selectedScope = btn.dataset.scope;
+        for (const b of scopeBtns) b.classList.toggle('active', b === btn);
+        selectedTokens = state?.scopes?.[selectedScope]?.window ?? null;
+        renderPresets();
+        updateButtons();
+      });
+    }
+
+    threadSelect.addEventListener('change', () => {
+      if (!threadSelect.value) return;
+      selectedTokens = undefined;
+      callTool('get_controller_state', { threadId: threadSelect.value }, '切换目标对话中…');
+    });
+
+    applyBtn.addEventListener('click', () => {
+      const windowInput = customWindow.value.trim() !== '' ? customWindow.value.trim() : selectedTokens;
+      callTool('apply_context_window', {
+        scope: selectedScope,
+        threadId: state?.activeThread?.id,
+        cwd: state?.activeThread?.cwd,
+        windowTokens: windowInput,
+        autoCompactTokenLimit: compactLimit.value.trim() || null,
+        autoCompactScope: compactScope.value || null,
+      }, '正在应用上下文配置…');
+    });
+
+    verifyBtn.addEventListener('click', () => {
+      if (!state?.activeThread?.id) return;
+      callTool('verify_thread_context', {
+        threadId: state.activeThread.id,
+        liveTurn: true,
+      }, '正在通过 app-server 卸载重载并验证后端生效值…');
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      const cmd = state?.activeThread?.resumeCommand;
+      if (!cmd) return;
+      try {
+        await navigator.clipboard.writeText(cmd);
+        setStatus(`已复制续聊命令：${cmd}`, 'ok');
+      } catch {
+        setStatus(`续聊命令：${cmd}`);
+      }
+    });
+
+    undoBtn.addEventListener('click', () => callTool('undo_last_config_change', {}, '正在撤销上次修改…'));
+    refreshBtn.addEventListener('click', () => callTool('get_controller_state', { threadId: state?.activeThread?.id }, '刷新状态中…'));
+
+    window.addEventListener('message', ({ source, data }) => {
+      if (source !== window.parent || data?.jsonrpc !== '2.0') return;
+      if (data.method === 'ui/notifications/tool-result') {
+        if (!busy && !state) render(data.params);
+      } else if (data.method === 'ui/notifications/host-context-changed') {
+        applyTheme(data.params);
+      } else if (data.method === 'ping' || data.method === 'ui/resource-teardown') {
+        if (data.id !== undefined) send({ id: data.id, result: {} });
+      } else if (!data.method && pending.has(data.id)) {
+        const { resolve, reject, timeout } = pending.get(data.id);
+        clearTimeout(timeout);
+        pending.delete(data.id);
+        if (data.error) reject(new Error(data.error.message));
+        else resolve(data.result);
+      }
+    });
+
+    try {
+      const host = await request('ui/initialize', {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'Context Controller', version: '0.1.0' },
+        appCapabilities: {},
+      });
+      applyTheme(host?.hostContext);
+      connected = true;
+      send({ method: 'ui/notifications/initialized' });
+      setStatus('已连接，正在同步状态…');
+      await callTool('get_controller_state', {}, '正在读取当前对话与模型档位…');
+    } catch {
+      setStatus('未能连接 Codex 宿主，请从右侧面板重新打开 Context Controller。', 'err');
+    }
+  </script>
+</body>
+</html>

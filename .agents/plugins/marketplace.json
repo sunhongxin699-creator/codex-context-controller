@@ -1,0 +1,20 @@
+{
+  "name": "codex-context-controller-marketplace",
+  "interface": {
+    "displayName": "Context Controller"
+  },
+  "plugins": [
+    {
+      "name": "context-controller",
+      "source": {
+        "source": "local",
+        "path": "./plugins/context-controller"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

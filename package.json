@@ -1,0 +1,14 @@
+{
+  "name": "codex-context-controller",
+  "version": "0.1.0",
+  "description": "Lightweight per-conversation and workspace context window controller plugin for Codex Desktop.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "verify:p0": "node scripts/verify-per-thread-isolation.mjs"
+  }
+}
