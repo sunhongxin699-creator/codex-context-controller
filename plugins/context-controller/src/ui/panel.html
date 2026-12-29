@@ -451,10 +451,15 @@
 
     verifyBtn.addEventListener('click', () => {
       if (!state?.activeThread?.id) return;
+      const windowInput = customWindow.value.trim() !== '' ? customWindow.value.trim() : selectedTokens;
       callTool('verify_thread_context', {
         threadId: state.activeThread.id,
+        cwd: state.activeThread.cwd,
+        windowTokens: windowInput,
+        autoCompactTokenLimit: compactLimit.value.trim() || null,
+        autoCompactScope: compactScope.value || null,
         liveTurn: true,
-      }, '正在通过 app-server 卸载重载并验证后端生效值…');
+      }, '正在无痕验证后端真实生效值（不修改原对话历史）…');
     });
 
     copyBtn.addEventListener('click', async () => {
@@ -491,7 +496,7 @@
     try {
       const host = await request('ui/initialize', {
         protocolVersion: '2026-01-26',
-        appInfo: { name: 'Context Controller', version: '0.1.0' },
+        appInfo: { name: 'Context Controller', version: '0.1.1' },
         appCapabilities: {},
       });
       applyTheme(host?.hostContext);

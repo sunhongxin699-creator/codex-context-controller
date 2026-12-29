@@ -22,7 +22,7 @@ const __dirname = path.dirname(__filename);
 
 export const PANEL_URI = 'ui://context-controller/panel.html';
 export const SERVER_NAME = 'Context Controller';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 let lastUndoSnapshot = null;
 
@@ -206,10 +206,7 @@ const TOOLS = [
     description: '打开单对话与工作区上下文窗口控制器面板。',
     inputSchema: {
       type: 'object',
-      properties: {
-        threadId: { type: 'string', description: '可选：指定对话 ID' },
-        cwd: { type: 'string', description: '可选：指定工作区目录' },
-      },
+      properties: {},
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
     _meta: {
@@ -252,14 +249,17 @@ const TOOLS = [
   {
     name: 'verify_thread_context',
     title: 'Verify backend context window',
-    description: '通过 codex app-server 卸载并以原 threadId 重载对话，验证后端真实生效的 modelContextWindow。',
+    description: '使用临时无痕分叉/探针验证后端真实生效的 modelContextWindow，不抢写锁且不污染原对话记录。',
     inputSchema: {
       type: 'object',
       properties: {
         threadId: { type: 'string' },
+        cwd: { type: 'string' },
+        windowTokens: { description: '可选：直接验证指定档位（如 500K、872K 或 null）' },
+        autoCompactTokenLimit: { description: '可选：自动压缩阈值' },
+        autoCompactScope: { type: 'string', enum: ['total', 'body_after_prefix', ''] },
         liveTurn: { type: 'boolean', default: true },
       },
-      required: ['threadId'],
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
     _meta: { ui: { visibility: ['app'] } },
@@ -374,43 +374,64 @@ async function handleToolCall(name, args = {}, meta = {}) {
     }
 
     if (name === 'verify_thread_context') {
-      const threadId = args.threadId;
-      if (!threadId) return toolErr('缺少 threadId。');
       const codexHome = getCodexHome();
+      const state = await buildControllerState(args, meta);
+      const threadId = args.threadId || state.activeThread?.id || null;
       const overrides = readThreadOverrides(codexHome);
-      const entry = overrides[threadId] || {};
-      const state = await buildControllerState({ threadId }, meta);
-      const configOverrides = {};
-      if (entry.model_context_window !== null && entry.model_context_window !== undefined) {
-        configOverrides.model_context_window = entry.model_context_window;
-      }
-      if (entry.model_auto_compact_token_limit !== null && entry.model_auto_compact_token_limit !== undefined) {
-        configOverrides.model_auto_compact_token_limit = entry.model_auto_compact_token_limit;
-      }
-      if (entry.model_auto_compact_token_limit_scope) {
-        configOverrides.model_auto_compact_token_limit_scope = entry.model_auto_compact_token_limit_scope;
+      const entry = threadId ? (overrides[threadId] || {}) : {};
+      let configOverrides = {};
+      let warningText = '';
+
+      if (
+        Object.prototype.hasOwnProperty.call(args, 'windowTokens') ||
+        Object.prototype.hasOwnProperty.call(args, 'autoCompactTokenLimit') ||
+        Object.prototype.hasOwnProperty.call(args, 'autoCompactScope')
+      ) {
+        const validated = validateContextConfig({
+          windowTokens: args.windowTokens ?? null,
+          autoCompactTokenLimit: args.autoCompactTokenLimit ?? null,
+          autoCompactScope: args.autoCompactScope || null,
+          modelInfo: state.model,
+        });
+        configOverrides = buildConfigOverrides(validated);
+        if (validated.warnings.length) {
+          warningText = `（${validated.warnings.join(' ')}）`;
+        }
+      } else {
+        if (entry.model_context_window !== null && entry.model_context_window !== undefined) {
+          configOverrides.model_context_window = entry.model_context_window;
+        }
+        if (entry.model_auto_compact_token_limit !== null && entry.model_auto_compact_token_limit !== undefined) {
+          configOverrides.model_auto_compact_token_limit = entry.model_auto_compact_token_limit;
+        }
+        if (entry.model_auto_compact_token_limit_scope) {
+          configOverrides.model_auto_compact_token_limit_scope = entry.model_auto_compact_token_limit_scope;
+        }
       }
 
       const verifyRes = await verifyAndApplyThreadContext({
         codexBin: findCodexBinary(),
         threadId,
+        cwd: args.cwd || state.activeThread?.cwd || null,
         model: state.activeThread?.model || null,
         configOverrides,
         liveTurn: args.liveTurn !== false,
       });
 
-      if (verifyRes.verifiedContextWindow !== null) {
+      if (threadId && verifyRes.verifiedContextWindow !== null) {
         saveThreadOverride(codexHome, threadId, {
           lastVerifiedWindow: verifyRes.verifiedContextWindow,
           lastVerifiedCacheHitRate: verifyRes.cacheHitRate,
+          lastVerifiedMode: verifyRes.verificationMode,
           lastVerifiedAt: new Date().toISOString(),
         });
       }
 
+      const modeLabel = verifyRes.verificationMode === 'ephemeral_fork' ? '无痕分叉验证' : '无痕探针验证';
       const msg = verifyRes.verifiedContextWindow !== null
-        ? `验证通过：后端实际生效 ${formatTokens(verifyRes.verifiedContextWindow)}（${verifyRes.verifiedContextWindow.toLocaleString()} tokens）${verifyRes.cacheHitRate !== null ? `，缓存命中率 ${verifyRes.cacheHitRate}%` : ''}，卸载耗时 ${verifyRes.unloadElapsedMs}ms。`
-        : `已通过原 ID 重载对话（卸载耗时 ${verifyRes.unloadElapsedMs}ms，未发送测试 turn）。`;
-      const nextState = await buildControllerState({ threadId }, meta, msg);
+        ? `${modeLabel}通过：后端实际生效 ${formatTokens(verifyRes.verifiedContextWindow)}（${verifyRes.verifiedContextWindow.toLocaleString()} tokens）${verifyRes.cacheHitRate !== null ? `，缓存命中率 ${verifyRes.cacheHitRate}%` : ''}${warningText}。未污染原对话聊天记录。`
+        : `${modeLabel}已完成（未发送测试 turn）。`;
+      const nextState = await buildControllerState({ threadId, cwd: args.cwd }, meta, msg);
       return toolOk({ ...nextState, verification: verifyRes }, msg);
     }
 
@@ -440,8 +461,11 @@ async function handleRequest(msg) {
       result: {
         protocolVersion: params.protocolVersion || '2024-11-05',
         capabilities: {
+          extensions: {
+            'io.modelcontextprotocol/ui': {},
+          },
           tools: { listChanged: false },
-          resources: { listChanged: false },
+          resources: { subscribe: false, listChanged: false },
         },
         serverInfo: {
           name: SERVER_NAME,
@@ -468,6 +492,14 @@ async function handleRequest(msg) {
           },
         ],
       },
+    };
+  }
+
+  if (method === 'resources/templates/list') {
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: { resourceTemplates: [] },
     };
   }
 

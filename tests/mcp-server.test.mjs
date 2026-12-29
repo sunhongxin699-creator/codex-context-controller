@@ -56,10 +56,19 @@ test('MCP server supports initialize, thread entrypoint, panel resource, apply &
   try {
     const init = await mcp.request('initialize', { protocolVersion: '2024-11-05' });
     assert.equal(init.result.serverInfo.name, 'Context Controller');
+    assert.deepEqual(init.result.capabilities.extensions['io.modelcontextprotocol/ui'], {});
+    assert.equal(init.result.capabilities.resources.subscribe, false);
+
+    const templates = await mcp.request('resources/templates/list');
+    assert.deepEqual(templates.result.resourceTemplates, []);
+
+    const rootManifest = JSON.parse(fs.readFileSync(path.resolve('plugins/context-controller/plugin.json'), 'utf8'));
+    assert.equal(Object.prototype.hasOwnProperty.call(rootManifest, 'mcpServers'), false);
 
     const tools = await mcp.request('tools/list');
     const opener = tools.result.tools.find((t) => t.name === 'open_controller');
     assert.ok(opener);
+    assert.deepEqual(opener.inputSchema.properties, {});
     assert.deepEqual(opener._meta['openai/ui'].entrypoints, [{ type: 'thread' }]);
 
     const res = await mcp.request('resources/read', { uri: 'ui://context-controller/panel.html' });

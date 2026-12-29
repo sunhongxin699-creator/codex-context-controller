@@ -1,14 +1,9 @@
 {
   "name": "context-controller",
-  "version": "0.1.0",
-  "description": "Lightweight per-conversation and workspace context window controller for Codex Desktop.",
-  "license": "MIT",
-  "mcpServers": "./mcp.json",
-  "interface": {
-    "displayName": "Context Controller",
-    "shortDescription": "单对话与工作区上下文窗口控制器",
-    "category": "Productivity",
-    "capabilities": ["Interactive", "Read", "Write"],
-    "defaultPrompt": ["打开上下文窗口控制器"]
+  "mcpServers": {
+    "context_controller": {
+      "command": "node",
+      "env_vars": ["CODEX_HOME", "CODEX_APP_RUNTIME_CLI_PATH"]
+    }
   }
 }

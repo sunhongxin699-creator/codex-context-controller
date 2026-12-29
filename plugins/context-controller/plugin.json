@@ -1,17 +1,15 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "context-controller",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lightweight per-conversation and workspace context window controller for Codex Desktop.",
-  "license": "MIT",
-  "mcpServers": "./mcp.json",
   "extensions": {
     "com.openai": {
       "requires_local_executor": true,
       "interface": {
         "displayName": "Context Controller",
         "shortDescription": "单对话与工作区上下文窗口控制器",
-        "longDescription": "集成于 Codex 桌面端右侧面板的精简上下文窗口控制器：按模型真实上限校验 272K / 500K / 872K / 模型默认，支持单对话隔离配置与真实后端生效验证。",
+        "longDescription": "集成于 Codex 桌面端右侧面板的精简上下文窗口控制器：按模型真实上限校验 272K / 500K / 872K / 模型默认，支持单对话隔离配置与无锁无痕后端验证。",
         "category": "Productivity",
         "capabilities": ["Interactive", "Read", "Write"],
         "defaultPrompt": ["打开上下文窗口控制器"]

@@ -1,6 +1,6 @@
 {
   "name": "codex-context-controller",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lightweight per-conversation and workspace context window controller plugin for Codex Desktop.",
   "type": "module",
   "license": "MIT",

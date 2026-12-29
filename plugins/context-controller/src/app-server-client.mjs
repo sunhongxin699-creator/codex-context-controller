@@ -107,59 +107,79 @@ export function createAppServerClient(codexBin = findCodexBinary()) {
   return { sendRequest, sendNotification, onNotification, close, stderrTail };
 }
 
-async function waitForUnloaded(client, threadId, maxMs = 6000) {
-  const start = Date.now();
-  while (Date.now() - start < maxMs) {
-    const res = await client.sendRequest('thread/loaded/list', {});
-    const ids = res?.data || [];
-    if (!ids.includes(threadId)) {
-      return { unloaded: true, elapsedMs: Date.now() - start };
-    }
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  return { unloaded: false, elapsedMs: Date.now() - start };
-}
-
 /**
- * Unload (if loaded) and resume the exact same threadId with per-thread config overrides.
- * When liveTurn=true, sends a minimal 1-word read-only ping turn to confirm the backend's actual modelContextWindow.
+ * Zero-lock, zero-pollution backend context window verification.
+ *
+ * Never acquires the writer lock on the user's open Desktop conversation:
+ * 1. Tries `thread/fork({ threadId, ephemeral: true, config })` first (keeps real history for cache checks).
+ * 2. Falls back to `thread/start({ ephemeral: true, model, cwd, config })` if forking hits a lock/empty history.
  */
 export async function verifyAndApplyThreadContext({
   codexBin = findCodexBinary(),
-  threadId,
+  threadId = null,
+  cwd = null,
   model = null,
   configOverrides = {},
-  liveTurn = false,
+  liveTurn = true,
 } = {}) {
   const client = createAppServerClient(codexBin);
+  let verifyThreadId = null;
+  let verificationMode = null;
+  let fallbackReason = null;
+
   try {
     await client.sendRequest('initialize', {
-      clientInfo: { name: 'codex-context-controller', version: '0.1.0' },
+      clientInfo: { name: 'codex-context-controller', version: '0.1.1' },
       capabilities: { experimentalApi: true },
     });
     client.sendNotification('initialized', {});
 
-    try {
-      await client.sendRequest('thread/unsubscribe', { threadId });
-    } catch {}
-    const unload = await waitForUnloaded(client, threadId, 6000);
+    const hasOverrides = Object.keys(configOverrides).length > 0;
+    let resolvedModel = model;
 
-    const resumeParams = { threadId };
-    if (Object.keys(configOverrides).length > 0) {
-      resumeParams.config = configOverrides;
+    if (threadId) {
+      try {
+        const forkParams = { threadId, ephemeral: true, excludeTurns: true };
+        if (hasOverrides) forkParams.config = configOverrides;
+        const forked = await client.sendRequest('thread/fork', forkParams);
+        verifyThreadId = forked?.thread?.id || null;
+        resolvedModel = forked?.model || resolvedModel;
+        verificationMode = 'ephemeral_fork';
+      } catch (err) {
+        fallbackReason = err?.message || String(err);
+      }
     }
-    const resumed = await client.sendRequest('thread/resume', resumeParams);
+
+    if (!verifyThreadId) {
+      const startParams = {
+        ephemeral: true,
+        approvalPolicy: 'never',
+        sandbox: 'read-only',
+        ...(resolvedModel ? { model: resolvedModel } : {}),
+        ...(cwd ? { cwd } : {}),
+      };
+      if (hasOverrides) startParams.config = configOverrides;
+      const started = await client.sendRequest('thread/start', startParams);
+      verifyThreadId = started?.thread?.id || null;
+      resolvedModel = started?.model || resolvedModel;
+      verificationMode = 'ephemeral_probe';
+    }
+
+    if (!verifyThreadId) {
+      throw new Error('未能创建临时验证对话。');
+    }
 
     if (!liveTurn) {
       return {
         threadId,
-        mode: 'resume_only',
-        unloaded: unload.unloaded,
-        unloadElapsedMs: unload.elapsedMs,
-        model: resumed?.model || model,
+        verificationThreadId: verifyThreadId,
+        verificationMode,
+        fallbackReason,
+        model: resolvedModel,
         verifiedContextWindow: null,
         lastInputTokens: null,
         lastCachedInputTokens: null,
+        cacheHitRate: null,
       };
     }
 
@@ -172,7 +192,7 @@ export async function verifyAndApplyThreadContext({
 
     const off = client.onNotification((msg) => {
       const p = msg.params || {};
-      if (p.threadId && p.threadId !== threadId) return;
+      if (p.threadId && p.threadId !== verifyThreadId) return;
       if (msg.method === 'thread/tokenUsage/updated' && p.tokenUsage) {
         latestUsage = p.tokenUsage;
       } else if (msg.method === 'turn/completed' && (!turnId || !p.turn?.id || p.turn.id === turnId)) {
@@ -186,25 +206,25 @@ export async function verifyAndApplyThreadContext({
       }
     });
 
-    const started = await client.sendRequest('turn/start', {
-      threadId,
-      ...(model ? { model } : {}),
+    const startedTurn = await client.sendRequest('turn/start', {
+      threadId: verifyThreadId,
+      ...(resolvedModel ? { model: resolvedModel } : {}),
       effort: 'low',
       approvalPolicy: 'never',
       sandboxPolicy: { type: 'readOnly' },
       input: [{ type: 'text', text: 'Context window verification ping. Reply ONLY: OK' }],
     });
-    turnId = started?.turn?.id || started?.turnId || null;
+    turnId = startedTurn?.turn?.id || startedTurn?.turnId || null;
     await done;
 
     const inputTokens = latestUsage?.last?.inputTokens ?? null;
     const cachedInputTokens = latestUsage?.last?.cachedInputTokens ?? null;
     return {
       threadId,
-      mode: 'live_turn',
-      unloaded: unload.unloaded,
-      unloadElapsedMs: unload.elapsedMs,
-      model: resumed?.model || model,
+      verificationThreadId: verifyThreadId,
+      verificationMode,
+      fallbackReason,
+      model: resolvedModel,
       verifiedContextWindow: latestUsage?.modelContextWindow ?? null,
       lastInputTokens: inputTokens,
       lastCachedInputTokens: cachedInputTokens,
@@ -213,6 +233,9 @@ export async function verifyAndApplyThreadContext({
         : null,
     };
   } finally {
+    if (verifyThreadId) {
+      try { await client.sendRequest('thread/unsubscribe', { threadId: verifyThreadId }, 5000); } catch {}
+    }
     await client.close();
   }
 }

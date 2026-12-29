@@ -12,8 +12,12 @@
 2. 填入仓库地址：
    - **来源**：`https://github.com/sunhongxin699-creator/codex-context-controller.git`
    - **Git 引用**：`main`
-3. 安装 **Context Controller**
-4. 在任意本机聊天的右侧面板标签页菜单中打开 **Context Controller**
+3. 安装 **Context Controller**（更新版本时请在插件市场点击 **刷新** 并重新安装，然后 **重启一次 Codex 桌面端**）
+4. 在任意本机聊天的右侧面板标签页菜单（`+`）中打开 **Context Controller**
+
+> **v0.1.1 更新**：
+> - 修复 `plugin.json` 未知字段警告并补齐 `io.modelcontextprotocol/ui` 扩展能力声明、`resources/templates/list` 与空参数 `open_controller` 入口规范；
+> - 「验证后端生效」改为**无锁无痕临时分叉/探针验证**（`ephemeral: true`），不会再报 `already has an active writer`，也不会污染原对话聊天记录。
 
 > 运行要求：本机需安装 Node.js `>= 22.5.0`（推荐 Node 24，使用内置 `node:sqlite`，零 npm 依赖）。
 
