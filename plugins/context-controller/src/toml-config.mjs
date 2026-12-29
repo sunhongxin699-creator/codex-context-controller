@@ -225,3 +225,126 @@ export function updateRootContextSettings(filePath, patch, expectedRevision = nu
     release();
   }
 }
+
+export function normalizeFsPath(inputPath) {
+  if (!inputPath || typeof inputPath !== 'string') return '';
+  let cleaned = inputPath.replace(/^\\\\\?\\/, '');
+  let resolved = path.resolve(cleaned);
+  const root = path.parse(resolved).root;
+  if (resolved.length > root.length) {
+    resolved = resolved.replace(/[\\/]+$/, '');
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Scan `[projects.'...']` and `[projects."..."]` tables in ~/.codex/config.toml for `trust_level = "trusted"`.
+ */
+export function readTrustedProjects(globalConfigPath) {
+  const settings = readRootContextSettings(globalConfigPath);
+  if (!settings.exists || !settings.rawText) return [];
+  const lines = settings.rawText.split(/\r?\n/);
+  const trusted = [];
+  let currentPath = null;
+  let currentTrusted = false;
+
+  const flush = () => {
+    if (currentPath !== null && currentTrusted) {
+      trusted.push({
+        rawPath: currentPath,
+        normalizedPath: normalizeFsPath(currentPath),
+      });
+    }
+    currentPath = null;
+    currentTrusted = false;
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const headerSingle = trimmed.match(/^\[projects\.'([^']*)'\](\s*#.*)?$/);
+    const headerDouble = !headerSingle ? trimmed.match(/^\[projects\.("(?:\\.|[^"\\])*")\](\s*#.*)?$/) : null;
+    if (headerSingle) {
+      flush();
+      currentPath = headerSingle[1];
+      continue;
+    }
+    if (headerDouble) {
+      flush();
+      try {
+        currentPath = JSON.parse(headerDouble[1]);
+      } catch {
+        currentPath = null;
+      }
+      continue;
+    }
+    if (/^\[[^\]]+\](\s*#.*)?$/.test(trimmed)) {
+      flush();
+      continue;
+    }
+    if (currentPath !== null && /^trust_level\s*=\s*("trusted"|'trusted')(\s*#.*)?$/.test(trimmed)) {
+      currentTrusted = true;
+    }
+  }
+  flush();
+  return trusted;
+}
+
+/**
+ * Check whether `projectCwd` is marked `trust_level = "trusted"` (exact or trusted parent directory).
+ */
+export function checkProjectTrust(globalConfigPath, projectCwd) {
+  const targetNorm = normalizeFsPath(projectCwd);
+  if (!targetNorm) return { trusted: false, exactMatch: false, matchedPath: null };
+  const list = readTrustedProjects(globalConfigPath);
+  for (const item of list) {
+    if (item.normalizedPath === targetNorm) {
+      return { trusted: true, exactMatch: true, matchedPath: item.rawPath };
+    }
+  }
+  for (const item of list) {
+    const sep = path.sep;
+    const prefix = item.normalizedPath.endsWith(sep) ? item.normalizedPath : item.normalizedPath + sep;
+    if (targetNorm.startsWith(prefix)) {
+      return { trusted: true, exactMatch: false, matchedPath: item.rawPath };
+    }
+  }
+  return { trusted: false, exactMatch: false, matchedPath: null };
+}
+
+/**
+ * Safely append `[projects.'<cwd>']\ntrust_level = "trusted"` to ~/.codex/config.toml if not already trusted.
+ */
+export function ensureProjectTrusted(globalConfigPath, projectCwd) {
+  const resolved = path.resolve(String(projectCwd).replace(/^\\\\\?\\/, ''));
+  fs.mkdirSync(path.dirname(globalConfigPath), { recursive: true });
+  const lockPath = path.join(path.dirname(globalConfigPath), '.context-controller.lock');
+  const release = acquireLock(lockPath);
+  try {
+    const existing = checkProjectTrust(globalConfigPath, resolved);
+    if (existing.exactMatch) {
+      return { changed: false, alreadyTrusted: true, filePath: globalConfigPath, trustedPath: resolved };
+    }
+    const before = readRootContextSettings(globalConfigPath);
+    const keyExpr = resolved.includes("'") ? JSON.stringify(resolved) : `'${resolved}'`;
+    const section = `[projects.${keyExpr}]${before.eol}trust_level = "trusted"${before.eol}`;
+    const separator = before.rawText.length === 0
+      ? ''
+      : before.rawText.endsWith(before.eol + before.eol)
+        ? ''
+        : before.rawText.endsWith(before.eol)
+          ? before.eol
+          : before.eol + before.eol;
+    const finalText = (before.hasBom ? UTF8_BOM : '') + before.rawText + separator + section;
+    const tmpPath = path.join(path.dirname(globalConfigPath), `.context-controller-${process.pid}-${Date.now()}.tmp`);
+    fs.writeFileSync(tmpPath, finalText, 'utf8');
+    try {
+      fs.renameSync(tmpPath, globalConfigPath);
+    } catch (err) {
+      try { fs.unlinkSync(tmpPath); } catch {}
+      throw err;
+    }
+    return { changed: true, alreadyTrusted: false, filePath: globalConfigPath, trustedPath: resolved };
+  } finally {
+    release();
+  }
+}

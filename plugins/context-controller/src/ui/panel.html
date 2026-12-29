@@ -153,6 +153,29 @@
       font-weight: 600;
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
     }
+    .scope-note {
+      margin: 0 0 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--pill-bg);
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .scope-note.ok { color: var(--ok); }
+    .scope-note.warn { color: var(--warn); }
+    .trust-btn {
+      margin-top: 6px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
     details {
       margin: 10px 0 14px;
       border: 1px solid var(--border);
@@ -235,19 +258,21 @@
       <option value="">正在读取对话…</option>
     </select>
     <div class="meta-row">
-      <span>当前生效：<strong id="effective-val">—</strong></span>
-      <span>最近验证：<strong id="verified-val">—</strong></span>
+      <span>当前配置：<strong id="effective-val">—</strong></span>
+      <span>模型实测上限：<strong id="verified-val">—</strong></span>
     </div>
 
-    <p class="section-label">当前对话上下文配置</p>
+    <p class="section-label">上下文窗口档位</p>
     <div id="preset-grid" class="preset-grid"></div>
 
     <p class="section-label">作用域</p>
     <div class="scope-bar">
-      <button type="button" class="scope-btn active" data-scope="thread">当前对话</button>
-      <button type="button" class="scope-btn" data-scope="project">当前项目</button>
+      <button type="button" class="scope-btn active" data-scope="project">当前项目</button>
+      <button type="button" class="scope-btn" data-scope="thread">单对话 CLI</button>
       <button type="button" class="scope-btn" data-scope="global">全局默认</button>
     </div>
+    <div id="scope-note" class="scope-note"></div>
+    <button id="trust-btn" class="trust-btn" type="button" hidden>信任此目录</button>
 
     <details>
       <summary>高级选项（自定义长度 / 自动压缩阈值）</summary>
@@ -271,7 +296,7 @@
 
     <div class="actions">
       <button id="apply-btn" class="btn primary" type="button" disabled>应用配置</button>
-      <button id="verify-btn" class="btn" type="button" disabled>验证后端生效</button>
+      <button id="verify-btn" class="btn" type="button" disabled title="通过临时分叉探测后端真实生效窗口，不修改原对话历史，也不热改当前桌面端窗口">测试模型上限</button>
     </div>
     <div class="actions">
       <button id="copy-btn" class="btn" type="button" disabled>复制续聊命令</button>
@@ -282,8 +307,8 @@
     <div id="status" class="status" role="status">正在连接 Codex 宿主…</div>
 
     <div class="footer">
-      <div>仅针对当前对话 · 保留聊天历史</div>
-      <div>可用档位以模型实际支持范围为准。</div>
+      <div>项目/Worktree 级配置原生隔离 · 保留聊天历史</div>
+      <div>可用档位以模型实际支持范围为准（桌面端暂不支持插件热改已打开对话）。</div>
     </div>
   </main>
 
@@ -302,10 +327,13 @@
     const undoBtn = document.getElementById('undo-btn');
     const refreshBtn = document.getElementById('refresh-btn');
     const statusEl = document.getElementById('status');
+    const scopeNote = document.getElementById('scope-note');
+    const trustBtn = document.getElementById('trust-btn');
     const scopeBtns = [...document.querySelectorAll('.scope-btn')];
 
     let state = null;
-    let selectedScope = 'thread';
+    let selectedScope = 'project';
+    let scopeInitialized = false;
     let selectedTokens = undefined;
     let connected = false;
     let busy = false;
@@ -339,6 +367,29 @@
       statusEl.className = kind ? `status ${kind}` : 'status';
     }
 
+    function renderScopeNote() {
+      trustBtn.hidden = true;
+      scopeNote.className = 'scope-note';
+      if (selectedScope === 'project') {
+        const proj = state?.scopes?.project;
+        if (!proj) {
+          scopeNote.textContent = '当前对话无关联工作区目录，请改用「单对话 CLI」或「全局默认」。';
+        } else if (proj.trusted) {
+          scopeNote.className = 'scope-note ok';
+          scopeNote.textContent = '✓ 项目已信任 · 仅影响当前目录/Worktree，保存后重载对话或重启桌面端生效。';
+        } else {
+          scopeNote.className = 'scope-note warn';
+          scopeNote.textContent = '⚠️ 该目录尚未标记 trusted，桌面端可能忽略项目级 .codex/config.toml。';
+          trustBtn.hidden = false;
+          trustBtn.disabled = busy || !connected;
+        }
+      } else if (selectedScope === 'thread') {
+        scopeNote.textContent = '仅保存单对话映射供终端 codex resume 独立续聊，不改 config.toml，也不会热改当前桌面端窗口。';
+      } else {
+        scopeNote.textContent = '写入全局 ~/.codex/config.toml，重启桌面端后对所有未单独覆盖的新对话/重载对话生效。';
+      }
+    }
+
     function updateButtons() {
       const hasThread = Boolean(state?.activeThread?.id);
       applyBtn.disabled = busy || !connected || !state || (selectedScope === 'thread' && !hasThread) || (selectedScope === 'project' && !state?.scopes?.project);
@@ -348,6 +399,7 @@
       threadSelect.disabled = busy || !connected || !state?.threads?.length;
       undoBtn.hidden = !state?.canUndo;
       undoBtn.disabled = busy || !connected;
+      renderScopeNote();
     }
 
     function renderPresets() {
@@ -381,10 +433,15 @@
         return;
       }
       state = data;
+      if (!scopeInitialized && state.recommendedScope) {
+        selectedScope = state.recommendedScope;
+        scopeInitialized = true;
+        for (const b of scopeBtns) b.classList.toggle('active', b.dataset.scope === selectedScope);
+      }
       modelBadge.textContent = state.model?.displayName || state.model?.slug || '默认模型';
       effectiveVal.textContent = state.effective?.windowLabel || '模型默认';
       const verified = state.scopes?.thread?.lastVerifiedWindow ?? state.activeThread?.telemetry?.lastContextWindow ?? null;
-      verifiedVal.textContent = verified ? `${Math.round(verified / 100) / 10}K` : '未验证';
+      verifiedVal.textContent = verified ? `${Math.round(verified / 100) / 10}K (临时分叉)` : '未探测';
 
       threadSelect.replaceChildren();
       const threads = state.threads || [];
@@ -449,6 +506,14 @@
       }, '正在应用上下文配置…');
     });
 
+    trustBtn.addEventListener('click', () => {
+      if (!state?.scopes?.project?.cwd) return;
+      callTool('trust_project_directory', {
+        cwd: state.scopes.project.cwd,
+        threadId: state?.activeThread?.id,
+      }, '正在将目录加入 trusted 列表…');
+    });
+
     verifyBtn.addEventListener('click', () => {
       if (!state?.activeThread?.id) return;
       const windowInput = customWindow.value.trim() !== '' ? customWindow.value.trim() : selectedTokens;
@@ -459,7 +524,7 @@
         autoCompactTokenLimit: compactLimit.value.trim() || null,
         autoCompactScope: compactScope.value || null,
         liveTurn: true,
-      }, '正在无痕验证后端真实生效值（不修改原对话历史）…');
+      }, '正在通过临时分叉探测模型上限（不修改原对话，也不热改当前窗口）…');
     });
 
     copyBtn.addEventListener('click', async () => {
@@ -496,7 +561,7 @@
     try {
       const host = await request('ui/initialize', {
         protocolVersion: '2026-01-26',
-        appInfo: { name: 'Context Controller', version: '0.1.1' },
+        appInfo: { name: 'Context Controller', version: '0.2.0' },
         appCapabilities: {},
       });
       applyTheme(host?.hostContext);

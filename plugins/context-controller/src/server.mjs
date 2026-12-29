@@ -14,7 +14,12 @@ import {
   readThreadOverrides,
   saveThreadOverride,
 } from './thread-store.mjs';
-import { readRootContextSettings, updateRootContextSettings } from './toml-config.mjs';
+import {
+  checkProjectTrust,
+  ensureProjectTrusted,
+  readRootContextSettings,
+  updateRootContextSettings,
+} from './toml-config.mjs';
 import { formatTokens, validateContextConfig } from './validator.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -22,7 +27,7 @@ const __dirname = path.dirname(__filename);
 
 export const PANEL_URI = 'ui://context-controller/panel.html';
 export const SERVER_NAME = 'Context Controller';
-export const SERVER_VERSION = '0.1.1';
+export const SERVER_VERSION = '0.2.0';
 
 let lastUndoSnapshot = null;
 
@@ -48,8 +53,10 @@ function computeStateRevision(payload) {
 }
 
 function resolveProjectConfigPath(cwd) {
-  if (!cwd || typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
-  return path.join(cwd, '.codex', 'config.toml');
+  if (!cwd || typeof cwd !== 'string') return null;
+  const cleaned = cwd.replace(/^\\\\\?\\/, '');
+  if (!path.isAbsolute(cleaned)) return null;
+  return path.join(cleaned, '.codex', 'config.toml');
 }
 
 async function buildControllerState(args = {}, meta = {}, message = '') {
@@ -69,6 +76,7 @@ async function buildControllerState(args = {}, meta = {}, message = '') {
   const activeCwd = args.cwd || activeThread?.cwd || hints.cwd || null;
   const projectConfigPath = resolveProjectConfigPath(activeCwd);
   const projectSettings = projectConfigPath ? readRootContextSettings(projectConfigPath) : null;
+  const projectTrust = projectConfigPath ? checkProjectTrust(globalConfigPath, activeCwd) : null;
 
   const activeModelSlug = activeThread?.model || hints.model || projectSettings?.model || globalSettings.model || null;
   const modelInfo = getModelInfo(catalog.models, activeModelSlug);
@@ -140,11 +148,16 @@ async function buildControllerState(args = {}, meta = {}, message = '') {
         autoCompactTokenLimit: threadOverride?.model_auto_compact_token_limit ?? null,
         autoCompactScope: threadOverride?.model_auto_compact_token_limit_scope ?? null,
         lastVerifiedWindow: threadOverride?.lastVerifiedWindow ?? null,
+        lastVerifiedMode: threadOverride?.lastVerifiedMode ?? null,
       },
       project: projectConfigPath
         ? {
+            cwd: activeCwd,
             filePath: projectConfigPath,
             revision: projectSettings.revision,
+            trusted: projectTrust.trusted,
+            trustExactMatch: projectTrust.exactMatch,
+            trustedMatchPath: projectTrust.matchedPath,
             window: projectSettings.model_context_window,
             windowLabel: formatTokens(projectSettings.model_context_window),
             autoCompactTokenLimit: projectSettings.model_auto_compact_token_limit,
@@ -160,6 +173,7 @@ async function buildControllerState(args = {}, meta = {}, message = '') {
         autoCompactScope: globalSettings.model_auto_compact_token_limit_scope,
       },
     },
+    recommendedScope: projectConfigPath ? 'project' : 'thread',
     effective: {
       window: effectiveWindow,
       windowLabel: formatTokens(effectiveWindow),
@@ -248,8 +262,8 @@ const TOOLS = [
   },
   {
     name: 'verify_thread_context',
-    title: 'Verify backend context window',
-    description: '使用临时无痕分叉/探针验证后端真实生效的 modelContextWindow，不抢写锁且不污染原对话记录。',
+    title: 'Probe model context window (ephemeral)',
+    description: '使用临时无痕分叉/探针探测后端真实生效的 modelContextWindow，不污染原对话记录，也不会热改桌面端已打开窗口。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -262,6 +276,21 @@ const TOOLS = [
       },
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'trust_project_directory',
+    title: 'Trust project directory',
+    description: '将当前项目/Worktree 目录写入 ~/.codex/config.toml 的 trusted 列表，使桌面端生效读取项目级 .codex/config.toml。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        threadId: { type: 'string' },
+      },
+      required: ['cwd'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: { ui: { visibility: ['app'] } },
   },
   {
@@ -327,7 +356,7 @@ async function handleToolCall(name, args = {}, meta = {}) {
         } else {
           saveThreadOverride(codexHome, threadId, patch);
         }
-        const msg = `已保存当前对话配置：${formatTokens(patch.model_context_window)}${warningText}。可点击「验证后端生效」实测真实窗口，或复制续聊命令使用。`;
+        const msg = `已保存单对话 CLI 映射：${formatTokens(patch.model_context_window)}${warningText}。提示：Codex 桌面端无法被插件原地热改，请点击「复制续聊命令」在终端用 codex resume 独立生效。`;
         const nextState = await buildControllerState({ threadId, cwd: args.cwd }, meta, msg);
         return toolOk(nextState, msg);
       }
@@ -347,7 +376,10 @@ async function handleToolCall(name, args = {}, meta = {}) {
             },
           };
         }
-        const msg = `已更新项目级配置 (${targetPath})：${formatTokens(patch.model_context_window)}${warningText}。`;
+        const trust = checkProjectTrust(path.join(getCodexHome(), 'config.toml'), projectCwd);
+        const msg = trust.trusted
+          ? `已写入项目级配置 (${targetPath})：${formatTokens(patch.model_context_window)}${warningText}。仅影响当前项目/Worktree，请重载该对话或重启 Codex 桌面端后生效。`
+          : `已写入项目级配置 (${targetPath})：${formatTokens(patch.model_context_window)}${warningText}。⚠️ 该目录尚未在全局 config.toml 标记 trusted，请点击「信任此目录」，否则桌面端可能忽略此配置。`;
         const nextState = await buildControllerState({ threadId: args.threadId, cwd: projectCwd }, meta, msg);
         return toolOk(nextState, msg);
       }
@@ -365,7 +397,7 @@ async function handleToolCall(name, args = {}, meta = {}) {
             },
           };
         }
-        const msg = `已更新全局默认配置 (${globalPath})：${formatTokens(patch.model_context_window)}${warningText}。`;
+        const msg = `已更新全局默认配置 (${globalPath})：${formatTokens(patch.model_context_window)}${warningText}。重启 Codex 桌面端后，新建或重载的对话将默认生效（会影响其他未单独覆盖的对话）。`;
         const nextState = await buildControllerState({ threadId: args.threadId, cwd: args.cwd }, meta, msg);
         return toolOk(nextState, msg);
       }
@@ -427,12 +459,26 @@ async function handleToolCall(name, args = {}, meta = {}) {
         });
       }
 
-      const modeLabel = verifyRes.verificationMode === 'ephemeral_fork' ? '无痕分叉验证' : '无痕探针验证';
+      const modeLabel = verifyRes.verificationMode === 'ephemeral_fork' ? '临时分叉探测' : '临时探针探测';
       const msg = verifyRes.verifiedContextWindow !== null
-        ? `${modeLabel}通过：后端实际生效 ${formatTokens(verifyRes.verifiedContextWindow)}（${verifyRes.verifiedContextWindow.toLocaleString()} tokens）${verifyRes.cacheHitRate !== null ? `，缓存命中率 ${verifyRes.cacheHitRate}%` : ''}${warningText}。未污染原对话聊天记录。`
+        ? `${modeLabel}通过：后端实际生效 ${formatTokens(verifyRes.verifiedContextWindow)}（${verifyRes.verifiedContextWindow.toLocaleString()} tokens）${verifyRes.cacheHitRate !== null ? `，缓存命中率 ${verifyRes.cacheHitRate}%` : ''}${warningText}。注意：此探测运行在临时分叉上（不污染原对话），不会热改桌面端当前已打开窗口。`
         : `${modeLabel}已完成（未发送测试 turn）。`;
       const nextState = await buildControllerState({ threadId, cwd: args.cwd }, meta, msg);
       return toolOk({ ...nextState, verification: verifyRes }, msg);
+    }
+
+    if (name === 'trust_project_directory') {
+      const targetCwd = args.cwd;
+      if (!targetCwd || !path.isAbsolute(targetCwd)) {
+        return toolErr('缺少有效的项目目录绝对路径。');
+      }
+      const globalPath = path.join(getCodexHome(), 'config.toml');
+      const res = ensureProjectTrusted(globalPath, targetCwd);
+      const msg = res.alreadyTrusted
+        ? `该目录已在全局 config.toml 中受信任：${res.trustedPath}`
+        : `已将目录加入 trusted 列表：${res.trustedPath}。现在项目级 .codex/config.toml 会被 Codex 桌面端正常读取。`;
+      const nextState = await buildControllerState({ threadId: args.threadId, cwd: targetCwd }, meta, msg);
+      return toolOk(nextState, msg);
     }
 
     if (name === 'undo_last_config_change') {

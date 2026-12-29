@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { readRootContextSettings, updateRootContextSettings } from '../plugins/context-controller/src/toml-config.mjs';
+import {
+  checkProjectTrust,
+  ensureProjectTrusted,
+  readRootContextSettings,
+  readTrustedProjects,
+  updateRootContextSettings,
+} from '../plugins/context-controller/src/toml-config.mjs';
 
 test('updateRootContextSettings preserves BOM, CRLF, comments, and tables', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccc-toml-'));
@@ -49,6 +55,36 @@ test('updateRootContextSettings creates missing project .codex/config.toml atomi
     assert.equal(res.changed, true);
     assert.equal(fs.existsSync(file), true);
     assert.equal(readRootContextSettings(file).model_context_window, 872000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('project trust detection and ensureProjectTrusted work safely and idempotently', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccc-trust-'));
+  const globalCfg = path.join(dir, 'config.toml');
+  const trustedDir = path.join(dir, 'ws-a');
+  const subDir = path.join(trustedDir, 'sub-pkg');
+  const untrustedDir = path.join(dir, 'ws-b');
+  try {
+    const initial = `model = "gpt-6.3-astra"\n\n[projects.'${trustedDir}']\ntrust_level = "trusted"\n`;
+    fs.writeFileSync(globalCfg, initial, 'utf8');
+
+    const listed = readTrustedProjects(globalCfg);
+    assert.equal(listed.length, 1);
+    assert.equal(checkProjectTrust(globalCfg, trustedDir).trusted, true);
+    assert.equal(checkProjectTrust(globalCfg, trustedDir).exactMatch, true);
+    assert.equal(checkProjectTrust(globalCfg, subDir).trusted, true);
+    assert.equal(checkProjectTrust(globalCfg, subDir).exactMatch, false);
+    assert.equal(checkProjectTrust(globalCfg, untrustedDir).trusted, false);
+
+    const added = ensureProjectTrusted(globalCfg, untrustedDir);
+    assert.equal(added.changed, true);
+    assert.equal(checkProjectTrust(globalCfg, untrustedDir).trusted, true);
+
+    const second = ensureProjectTrusted(globalCfg, untrustedDir);
+    assert.equal(second.changed, false);
+    assert.equal(second.alreadyTrusted, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -56,6 +56,7 @@ test('MCP server supports initialize, thread entrypoint, panel resource, apply &
   try {
     const init = await mcp.request('initialize', { protocolVersion: '2024-11-05' });
     assert.equal(init.result.serverInfo.name, 'Context Controller');
+    assert.equal(init.result.serverInfo.version, '0.2.0');
     assert.deepEqual(init.result.capabilities.extensions['io.modelcontextprotocol/ui'], {});
     assert.equal(init.result.capabilities.resources.subscribe, false);
 
